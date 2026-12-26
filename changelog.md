@@ -1,3 +1,6 @@
+# v0.9.3
+- Publish builds for Windows, macOS, Android32 and Android64. iOS is not built for now because Geode's iOS bindings fail to compile (`FMOD_RESULT` types missing).
+
 # v0.9.2
 - Fix Android builds by indexing the level string instead of using a range-for loop over `gd::string`.
 
