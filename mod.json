@@ -1,0 +1,110 @@
+{
+	"geode": "5.11.2",
+	"gd": {
+		"win": "2.2081",
+		"android": "2.2081",
+		"mac": "2.2081",
+		"ios": "2.2081"
+	},
+	"id": "a41.patternseeker",
+	"name": "PatternSeeker",
+	"version": "v0.9.1",
+	"developer": "A41",
+	"description": "Records player paths from icon motion in each attempt and draws them over the level.",
+	"links": {
+		"homepage": "https://github.com/hrrta41-ctrl/PatternSeeker",
+		"source": "https://github.com/hrrta41-ctrl/PatternSeeker"
+	},
+	"settings": {
+		"render-paths": {
+			"name": "Render Paths",
+			"description": "Draw recorded attempt paths over the level. Also toggled from the Paths button in the pause menu.",
+			"type": "bool",
+			"default": true
+		},
+		"record-paths": {
+			"name": "Record Paths",
+			"description": "Record new attempt paths as you play. When off, no new paths are captured; existing saved paths remain. Also toggled at the top of the Paths popup.",
+			"type": "bool",
+			"default": true
+		},
+		"only-show-on-death": {
+			"name": "Only Show Trace on Death",
+			"description": "Hide recorded traces while an attempt is active and reveal them when it ends. Also toggled from the Paths button in the pause menu.",
+			"type": "bool",
+			"default": false
+		},
+		"trail-thickness": {
+			"name": "Stroke Thickness",
+			"description": "Width of recorded path lines. Also adjustable from the Paths button in the pause menu.",
+			"type": "float",
+			"default": 2.5,
+			"min": 0.5,
+			"max": 10.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.1
+			}
+		},
+		"trail-opacity": {
+			"name": "Stroke Opacity",
+			"description": "Opacity of recorded path lines, from 0% to 100%. Also adjustable from the Paths button in the pause menu.",
+			"type": "float",
+			"default": 0.88,
+			"min": 0.0,
+			"max": 1.0,
+			"control": {
+				"slider": true,
+				"slider-step": 0.01
+			}
+		},
+		"render-point-budget": {
+			"name": "Render Point Budget",
+			"description": "Maximum simplified points drawn for saved history, choosing newest attempts first. 0 means unlimited. Raw recorded data is never simplified or discarded by this setting.",
+			"type": "int",
+			"default": 30000,
+			"min": 0,
+			"max": 200000,
+			"control": {
+				"slider": true,
+				"slider-step": 1000
+			}
+		},
+		"released-color": {
+			"name": "Released Sample Color",
+			"description": "Color of path samples taken while no jump input is held. Also adjustable from the Paths button in the pause menu.",
+			"type": "color",
+			"default": "#39FF14"
+		},
+		"holding-color": {
+			"name": "Holding Sample Color",
+			"description": "Color of path samples taken while jump input is held. Also adjustable from the Paths button in the pause menu.",
+			"type": "color",
+			"default": "#FFD23F"
+		},
+		"died-color": {
+			"name": "Died Sample Color",
+			"description": "Color of the final sample of an attempt that ended in death. Also adjustable from the Paths button in the pause menu.",
+			"type": "color",
+			"default": "#FF4040"
+		},
+		"current-color": {
+			"name": "Current Attempt Color",
+			"description": "Color used for the in-progress attempt's trail. When the attempt ends, its path switches to the Released, Holding, and Died sample colors. Also adjustable from the Paths button in the pause menu.",
+			"type": "color",
+			"default": "#FFFFFF"
+		},
+		"died-tail-samples": {
+			"name": "Died Tail Samples",
+			"description": "Number of final samples of a death attempt colored Died (includes the final sample). Changing it recolors existing saved death attempts too. Also adjustable from the Paths button in the pause menu.",
+			"type": "int",
+			"default": 1,
+			"min": 1,
+			"max": 600,
+			"control": {
+				"slider": true,
+				"slider-step": 1
+			}
+		}
+	}
+}
