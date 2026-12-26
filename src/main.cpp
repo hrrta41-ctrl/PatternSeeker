@@ -124,7 +124,9 @@ ccColor4F currentColor() {
 
 std::string makeLevelKey(GJGameLevel* level) {
     std::uint64_t hash = 14695981039346656037ull;
-    for (const unsigned char byte : level->m_levelString) {
+    const auto& levelString = level->m_levelString;
+    for (std::size_t i = 0; i < levelString.size(); ++i) {
+        const auto byte = static_cast<unsigned char>(levelString[i]);
         hash ^= byte;
         hash *= 1099511628211ull;
     }

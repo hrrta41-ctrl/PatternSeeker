@@ -1,3 +1,6 @@
+# v0.9.2
+- Fix Android builds by indexing the level string instead of using a range-for loop over `gd::string`.
+
 # v0.9.1
 - Place recorded trails beneath the vanilla player trail effects too: find the lowest z-order among the player and Geometry Dash's own trail nodes in the object layer (regular trail, ship streak, wave trail, ghost trail, trailing particles), then draw live/history just below it.
 

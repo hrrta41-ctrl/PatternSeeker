@@ -8,7 +8,7 @@
 	},
 	"id": "a41.patternseeker",
 	"name": "PatternSeeker",
-	"version": "v0.9.1",
+	"version": "v0.9.2",
 	"developer": "A41",
 	"description": "Records player paths from icon motion in each attempt and draws them over the level.",
 	"links": {
