@@ -10,7 +10,9 @@ PatternSeeker records the path your Geometry Dash icon takes during each attempt
 2. Download the latest `.geode` file from [Releases](https://github.com/hrrta41-ctrl/PatternSeeker/releases).
 3. Open the package (or drop it into your Geometry Dash `geode/mods` folder), then restart the game.
 
-**Compatibility:** Geode 5.11.2, Geometry Dash 2.2081. Developed and tested on Windows.
+**Compatibility:** Geode 6.1.0, Geometry Dash 2.2091. Developed and tested on Windows.
+
+Still on Geometry Dash 2.2081? Use [PatternSeeker v0.9.3](https://github.com/hrrta41-ctrl/PatternSeeker/releases/tag/v0.9.3).
 
 Open the **Paths** button in the pause menu to access recording, visibility and styling.
 
@@ -69,7 +71,7 @@ Run this from the project folder:
 scripts\build.cmd
 ```
 
-The script loads the Visual Studio C++ environment via `vswhere`, then runs `geode build --ninja`. It installs the package into the active Geode profile. If your Visual Studio installation is in a custom location, set `VSINSTALL` to its directory before running the script. If the project already has a cached bindings checkout under `build\_deps\bindings-src`, the script points Geode at it so a build does not need to update bindings over the network.
+Building v0.9.4 requires Geode SDK 6.1.0 and Geode CLI 4.0.2 or newer. The script loads the Visual Studio C++ environment via `vswhere`, then runs `geode build --ninja`. It installs the package into the active Geode profile. If your Visual Studio installation is in a custom location, set `VSINSTALL` to its directory before running the script. If the project already has a cached bindings checkout under `build\_deps\bindings-src`, the script points Geode at it so a build does not need to update bindings over the network.
 
 ## Try it
 

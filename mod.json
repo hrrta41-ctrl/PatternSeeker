@@ -1,13 +1,13 @@
 {
-	"geode": "5.11.2",
+	"geode": "6.1.0",
 	"gd": {
-		"win": "2.2081",
-		"android": "2.2081",
-		"mac": "2.2081"
+		"win": "2.2091",
+		"android": "2.2091",
+		"mac": "2.2091"
 	},
 	"id": "a41.patternseeker",
 	"name": "PatternSeeker",
-	"version": "v0.9.3",
+	"version": "v0.9.4",
 	"developer": "A41",
 	"description": "Records player paths from icon motion in each attempt and draws them over the level.",
 	"links": {

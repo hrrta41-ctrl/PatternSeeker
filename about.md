@@ -14,4 +14,4 @@ PatternSeeker records the path your Geometry Dash icon takes during each attempt
 
 Open the **Paths** button in the pause menu to access all controls.
 
-Works with **Geode 5.11.2** and **Geometry Dash 2.2081**. Developed and tested on Windows.
+Works with **Geode 6.1.0** and **Geometry Dash 2.2091**. Developed and tested on Windows.

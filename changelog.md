@@ -1,3 +1,6 @@
+# v0.9.4
+- Update for Geometry Dash 2.2091 and Geode 6.1.0.
+
 # v0.9.3
 - Publish builds for Windows, macOS, Android32 and Android64. iOS is not built for now because Geode's iOS bindings fail to compile (`FMOD_RESULT` types missing).
 

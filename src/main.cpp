@@ -17,7 +17,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <limits>
 #include <string>
 #include <unordered_map>
@@ -459,7 +458,7 @@ bool readStateBytes(
     return true;
 }
 
-std::filesystem::path pathsFilePath() {
+asp::fs::Path pathsFilePath() {
     return Mod::get()->getSaveDir() / "paths.bin";
 }
 
@@ -491,8 +490,7 @@ void loadPathsFromDisk() {
     g_pathsByLevel.clear();
 
     const auto path = pathsFilePath();
-    std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) {
+    if (!path.exists()) {
         log::info("[PatternSeeker] No saved paths yet ({}).", path.string());
         return;
     }
