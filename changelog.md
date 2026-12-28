@@ -1,3 +1,6 @@
+# v0.9.5
+- Move the Paths pause-menu button into Node IDs' right-hand button column as a compact **P** button, so the shared layout places it alongside other mod buttons without squeezing the column; add `geode.node-ids` as a dependency.
+
 # v0.9.3
 - Publish builds for Windows, macOS, Android32 and Android64. iOS is not built for now because Geode's iOS bindings fail to compile (`FMOD_RESULT` types missing).
 

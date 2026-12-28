@@ -12,6 +12,6 @@ PatternSeeker records the path your Geometry Dash icon takes during each attempt
 - Smooth display rendering using cached RDP simplification and a newest-first render point budget
 - Records only the icon's motion; no clicks, macros or network access
 
-Open the **Paths** button in the pause menu to access all controls.
+Open the **P** button in the pause menu to access all controls.
 
 Works with **Geode 5.11.2** and **Geometry Dash 2.2081**. Developed and tested on Windows.

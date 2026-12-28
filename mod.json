@@ -7,17 +7,20 @@
 	},
 	"id": "a41.patternseeker",
 	"name": "PatternSeeker",
-	"version": "v0.9.3",
+	"version": "v0.9.5",
 	"developer": "A41",
 	"description": "Records player paths from icon motion in each attempt and draws them over the level.",
 	"links": {
 		"homepage": "https://github.com/hrrta41-ctrl/PatternSeeker",
 		"source": "https://github.com/hrrta41-ctrl/PatternSeeker"
 	},
+	"dependencies": {
+		"geode.node-ids": ">=v1.23.3"
+	},
 	"settings": {
 		"render-paths": {
 			"name": "Render Paths",
-			"description": "Draw recorded attempt paths over the level. Also toggled from the Paths button in the pause menu.",
+			"description": "Draw recorded attempt paths over the level. Also toggled from the P button in the pause menu.",
 			"type": "bool",
 			"default": true
 		},
@@ -29,13 +32,13 @@
 		},
 		"only-show-on-death": {
 			"name": "Only Show Trace on Death",
-			"description": "Hide recorded traces while an attempt is active and reveal them when it ends. Also toggled from the Paths button in the pause menu.",
+			"description": "Hide recorded traces while an attempt is active and reveal them when it ends. Also toggled from the P button in the pause menu.",
 			"type": "bool",
 			"default": false
 		},
 		"trail-thickness": {
 			"name": "Stroke Thickness",
-			"description": "Width of recorded path lines. Also adjustable from the Paths button in the pause menu.",
+			"description": "Width of recorded path lines. Also adjustable from the P button in the pause menu.",
 			"type": "float",
 			"default": 2.5,
 			"min": 0.5,
@@ -47,7 +50,7 @@
 		},
 		"trail-opacity": {
 			"name": "Stroke Opacity",
-			"description": "Opacity of recorded path lines, from 0% to 100%. Also adjustable from the Paths button in the pause menu.",
+			"description": "Opacity of recorded path lines, from 0% to 100%. Also adjustable from the P button in the pause menu.",
 			"type": "float",
 			"default": 0.88,
 			"min": 0.0,
@@ -71,31 +74,31 @@
 		},
 		"released-color": {
 			"name": "Released Sample Color",
-			"description": "Color of path samples taken while no jump input is held. Also adjustable from the Paths button in the pause menu.",
+			"description": "Color of path samples taken while no jump input is held. Also adjustable from the P button in the pause menu.",
 			"type": "color",
 			"default": "#39FF14"
 		},
 		"holding-color": {
 			"name": "Holding Sample Color",
-			"description": "Color of path samples taken while jump input is held. Also adjustable from the Paths button in the pause menu.",
+			"description": "Color of path samples taken while jump input is held. Also adjustable from the P button in the pause menu.",
 			"type": "color",
 			"default": "#FFD23F"
 		},
 		"died-color": {
 			"name": "Died Sample Color",
-			"description": "Color of the final sample of an attempt that ended in death. Also adjustable from the Paths button in the pause menu.",
+			"description": "Color of the final sample of an attempt that ended in death. Also adjustable from the P button in the pause menu.",
 			"type": "color",
 			"default": "#FF4040"
 		},
 		"current-color": {
 			"name": "Current Attempt Color",
-			"description": "Color used for the in-progress attempt's trail. When the attempt ends, its path switches to the Released, Holding, and Died sample colors. Also adjustable from the Paths button in the pause menu.",
+			"description": "Color used for the in-progress attempt's trail. When the attempt ends, its path switches to the Released, Holding, and Died sample colors. Also adjustable from the P button in the pause menu.",
 			"type": "color",
 			"default": "#FFFFFF"
 		},
 		"died-tail-samples": {
 			"name": "Died Tail Samples",
-			"description": "Number of final samples of a death attempt colored Died (includes the final sample). Changing it recolors existing saved death attempts too. Also adjustable from the Paths button in the pause menu.",
+			"description": "Number of final samples of a death attempt colored Died (includes the final sample). Changing it recolors existing saved death attempts too. Also adjustable from the P button in the pause menu.",
 			"type": "int",
 			"default": 1,
 			"min": 1,

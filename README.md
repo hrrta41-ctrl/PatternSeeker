@@ -10,9 +10,9 @@ PatternSeeker records the path your Geometry Dash icon takes during each attempt
 2. Download the latest `.geode` file from [Releases](https://github.com/hrrta41-ctrl/PatternSeeker/releases).
 3. Open the package (or drop it into your Geometry Dash `geode/mods` folder), then restart the game.
 
-**Compatibility:** Geode 5.11.2, Geometry Dash 2.2081. Developed and tested on Windows.
+**Compatibility:** Geode 5.11.2, Geometry Dash 2.2081. Requires Node IDs (Geode installs it automatically). Developed and tested on Windows.
 
-Open the **Paths** button in the pause menu to access recording, visibility and styling.
+Open the **P** button in the pause menu to access recording, visibility and styling.
 
 ## Current behavior
 
@@ -39,7 +39,7 @@ Open the **Paths** button in the pause menu to access recording, visibility and 
 
 ## Pause-menu interface
 
-While in a level, pause and press **Paths**. Its button sits by itself at the bottom center, above the bottom coin/start-position row, so it does not compete with the left/right columns of mod buttons. The popup shows, in this order:
+While in a level, pause and press **P**. Its compact button joins the Node IDs right-hand button column, so the shared button layout places it alongside other mods' pause-menu buttons. The popup shows, in this order:
 
 - a **Record paths** checkbox (the first row) to start/stop recording new attempts;
 - how many paths have been recorded for this level, including the in-progress attempt when it already has a segment;
@@ -75,7 +75,7 @@ The script loads the Visual Studio C++ environment via `vswhere`, then runs `geo
 
 1. Launch Geometry Dash as usual and enter any level.
 2. Play an attempt as normal. The live path is the Current color. After the attempt ends it changes to the Released/Holding colors, with the final Died tail samples colored Died.
-3. Retry, then pause and press **Paths**. Scroll through the popup to adjust style, colors, visibility toggles, and the Clear oldest paths control.
+3. Retry, then pause and press **P**. Scroll through the popup to adjust style, colors, visibility toggles, and the Clear oldest paths control.
 4. Toggle **Render paths** off and back on to verify that all trails hide and return.
 
 Useful Geode log messages (in `<Geometry Dash>\geode\logs`):

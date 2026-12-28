@@ -1619,7 +1619,10 @@ class $modify(PatternSeekerPauseLayer, PauseLayer) {
         PauseLayer::customSetup();
 
         const auto window = CCDirector::get()->getWinSize();
-        const auto sprite = ButtonSprite::create("Paths", "bigFont.fnt", "GJ_button_01.png", 0.6f);
+        // NodeIDs' side columns are only 40 units wide. A wide label makes the
+        // column layout shrink and overlap every button in that column, so use
+        // a compact square button that matches the other pause-menu icons.
+        const auto sprite = ButtonSprite::create("P", "bigFont.fnt", "GJ_button_01.png", 0.6f);
         const auto button = CCMenuItemSpriteExtra::create(
             sprite,
             this,
@@ -1627,8 +1630,24 @@ class $modify(PatternSeekerPauseLayer, PauseLayer) {
         );
         button->setID("pattern-seeker-pause-button"_spr);
 
-        // Keep our button out of the left/right button columns that other mods
-        // also populate. Place it in the free strip above the bottom row.
+        // NodeIDs turns the PauseLayer button columns into layouts. Joining the
+        // right column lets the layout place us among the other mod buttons
+        // instead of guessing a fixed curve position.
+        if (auto rightMenu = this->getChildByIDRecursive("right-button-menu");
+            rightMenu && rightMenu->getLayout()) {
+            rightMenu->addChild(button);
+            // NodeIDs lays its reversed columns out from the last child upward.
+            // Put ours in the first slot so it consistently sits at the top of
+            // the column, above the existing right-column buttons.
+            if (rightMenu->getChildrenCount() > 1) {
+                auto first = static_cast<CCNode*>(rightMenu->getChildren()->objectAtIndex(0));
+                rightMenu->swapChildIndices(button, first);
+            }
+            rightMenu->updateLayout();
+            return;
+        }
+
+        // Defensive fallback if NodeIDs did not set up its PauseLayer menus.
         auto menu = CCMenu::create();
         menu->setID("pattern-seeker-pause-menu"_spr);
         menu->setPosition({window.width / 2.0f, 78.0f});
