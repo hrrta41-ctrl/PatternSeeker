@@ -17,28 +17,57 @@
 	"dependencies": {
 		"geode.node-ids": ">=v1.23.3"
 	},
+	"resources": {
+		"sprites": [
+			"resources/*.png"
+		]
+	},
 	"settings": {
 		"render-paths": {
-			"name": "Render Paths",
-			"description": "Draw recorded attempt paths over the level. Also toggled from the P button in the pause menu.",
+			"name": "Render Recorded Paths",
+			"description": "Draw recorded attempt paths over the level. The live current trail has its own Render Current Trail setting. Also toggled from the green Weave button in the pause menu.",
+			"type": "bool",
+			"default": true
+		},
+		"render-current-trail": {
+			"name": "Render Current Trail",
+			"description": "Draw the accurate live trail behind the player during the current attempt. It is shown whenever this is on, regardless of whether Record Paths is enabled, and is independent of Render Recorded Paths and Only Show Recorded Traces on Death. Also toggled from the green Weave button in the pause menu.",
 			"type": "bool",
 			"default": true
 		},
 		"record-paths": {
 			"name": "Record Paths",
-			"description": "Record new attempt paths as you play. When off, no new paths are captured; existing saved paths remain. Also toggled at the top of the Paths popup.",
+			"description": "Record new attempt paths as you play. When off, no new paths are captured and the in-progress capture is dropped; existing saved paths remain, and the live current trail still renders if enabled. Also toggled at the top of the Paths popup.",
 			"type": "bool",
 			"default": true
 		},
 		"only-show-on-death": {
-			"name": "Only Show Trace on Death",
-			"description": "Hide recorded traces while an attempt is active and reveal them when it ends. Also toggled from the P button in the pause menu.",
+			"name": "Only Show Recorded Traces on Death",
+			"description": "Hide recorded traces while an attempt is active and reveal them when it ends. Does not hide the live current trail. Also toggled from the green Weave button in the pause menu.",
 			"type": "bool",
 			"default": false
 		},
+		"only-show-in-practice-mode": {
+			"name": "Only Show Recorded Paths in Practice Mode",
+			"description": "Only draw recorded paths while playing in practice mode. Recording and the live current trail are unaffected. Also toggled from the green Weave button in the pause menu.",
+			"type": "bool",
+			"default": false
+		},
+		"only-show-in-startpos": {
+			"name": "Only Show Recorded Paths in StartPos",
+			"description": "Only draw recorded paths when the current attempt starts from a StartPos object. Recording and the live current trail are unaffected. Also toggled from the green Weave button in the pause menu.",
+			"type": "bool",
+			"default": false
+		},
+		"backup-paths": {
+			"name": "Back Up Saved Paths",
+			"description": "Keep a validated backup of the path store at paths.bin.bak, refreshed on startup and after saving an attempt. Turning this off stops future backup writes; existing backup files are left untouched and can still be used for recovery. Also toggled from the green Weave button in the pause menu.",
+			"type": "bool",
+			"default": true
+		},
 		"trail-thickness": {
 			"name": "Stroke Thickness",
-			"description": "Width of recorded path lines. Also adjustable from the P button in the pause menu.",
+			"description": "Width of trail lines, including the live current trail. Also adjustable from the green Weave button in the pause menu.",
 			"type": "float",
 			"default": 2.5,
 			"min": 0.5,
@@ -50,7 +79,7 @@
 		},
 		"trail-opacity": {
 			"name": "Stroke Opacity",
-			"description": "Opacity of recorded path lines, from 0% to 100%. Also adjustable from the P button in the pause menu.",
+			"description": "Opacity of trail lines, including the live current trail, from 0% to 100%. Also adjustable from the green Weave button in the pause menu.",
 			"type": "float",
 			"default": 0.88,
 			"min": 0.0,
@@ -74,31 +103,31 @@
 		},
 		"released-color": {
 			"name": "Released Sample Color",
-			"description": "Color of path samples taken while no jump input is held. Also adjustable from the P button in the pause menu.",
+			"description": "Color of path samples taken while no jump input is held. Also adjustable from the green Weave button in the pause menu.",
 			"type": "color",
 			"default": "#39FF14"
 		},
 		"holding-color": {
 			"name": "Holding Sample Color",
-			"description": "Color of path samples taken while jump input is held. Also adjustable from the P button in the pause menu.",
+			"description": "Color of path samples taken while jump input is held. Also adjustable from the green Weave button in the pause menu.",
 			"type": "color",
 			"default": "#FFD23F"
 		},
 		"died-color": {
 			"name": "Died Sample Color",
-			"description": "Color of the final sample of an attempt that ended in death. Also adjustable from the P button in the pause menu.",
+			"description": "Color of the final sample of an attempt that ended in death. Also adjustable from the green Weave button in the pause menu.",
 			"type": "color",
 			"default": "#FF4040"
 		},
 		"current-color": {
-			"name": "Current Attempt Color",
-			"description": "Color used for the in-progress attempt's trail. When the attempt ends, its path switches to the Released, Holding, and Died sample colors. Also adjustable from the P button in the pause menu.",
+			"name": "Current Trail Color",
+			"description": "Color used for the accurate live trail behind the player during an attempt. This is a separate live overlay, not one of the recorded path types; recorded paths use Released, Holding, and Died. Also adjustable beside the Render Current Trail toggle in the Paths popup.",
 			"type": "color",
 			"default": "#FFFFFF"
 		},
 		"died-tail-samples": {
 			"name": "Died Tail Samples",
-			"description": "Number of final samples of a death attempt colored Died (includes the final sample). Changing it recolors existing saved death attempts too. Also adjustable from the P button in the pause menu.",
+			"description": "Number of final samples of a death attempt colored Died (includes the final sample). Changing it recolors existing saved death attempts too. Also adjustable from the green Weave button in the pause menu.",
 			"type": "int",
 			"default": 1,
 			"min": 1,

@@ -1,5 +1,12 @@
 # v0.9.5
-- Move the Paths pause-menu button into Node IDs' right-hand button column as a compact **P** button, so the shared layout places it alongside other mod buttons without squeezing the column; add `geode.node-ids` as a dependency.
+- Add a **Back up saved paths** toggle to the Paths popup and a persistent `backup-paths` setting, on by default. Enabling it immediately refreshes the primary and backup stores; disabling it stops future backup writes without deleting existing copies, which can still be used for recovery.
+- Prevent large path stores from disappearing after an interrupted save. Primary and backup files are now written through size-checked temporary files and atomically replaced on every platform, including Android, and the loader recovers from `paths.bin.bak` if the primary store is missing or damaged. Path serialization now reserves its exact output size and reports memory failure without replacing the previous store.
+- Fix **Only show recorded on death** leaving paths visible after a respawn, especially in platformer mode. Repeated death notifications no longer reset the new-attempt debounce, and recorded paths hide immediately once the respawned player is alive again.
+- Add recorded-path visibility filters for **Only show in practice mode** and **Only show in StartPos**. Both default off, can be combined with **Only show recorded on death**, and leave recording and the live current trail unchanged.
+- Make the accurate current-attempt trail a separate live overlay instead of one of the recorded path types. It has its own **Render current trail** toggle and color swatch, always renders during an attempt when enabled even if **Record paths** is off, and is never stored with saved paths. Recorded paths now use only the Released, Holding, and Died colors.
+- Use the approved Weave artwork as the mod icon, framed by a thick pastel outline that runs from mint through aqua and blue to lavender. A dark inner separator and a slim bevel highlight keep the rim clear around the original ink tile and mint routes.
+- Move the Paths pause-menu button into Node IDs' right-hand button column as a compact icon, so the shared layout places it alongside other mod buttons without squeezing the column; add `geode.node-ids` as a dependency.
+- Replace the old **P** button with a regular Geometry Dash green button carrying only the outlined Weave symbol: the pale mint-white front braid and arrival square with a deep pine outline, on the game's native green texture.
 
 # v0.9.3
 - Publish builds for Windows, macOS, Android32 and Android64. iOS is not built for now because Geode's iOS bindings fail to compile (`FMOD_RESULT` types missing).

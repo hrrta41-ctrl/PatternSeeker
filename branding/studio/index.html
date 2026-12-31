@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>PatternSeeker · Icon Studio</title>
+  <link rel="stylesheet" href="studio.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="#" aria-label="PatternSeeker icon studio home">
+      <span class="wordmark-dot" aria-hidden="true"></span>
+      <span>PatternSeeker</span>
+      <em>Icon Studio</em>
+    </a>
+    <div class="topbar-note"><span class="live-dot" aria-hidden="true"></span>Local &amp; offline</div>
+  </header>
+
+  <main class="workspace">
+    <!-- LEFT: stage -->
+    <section class="stage" aria-label="Live icon preview">
+      <div class="stage-head">
+        <div>
+          <p class="eyebrow">Working mark</p>
+          <h1 id="mark-name">Weave</h1>
+          <p class="stage-tagline" id="mark-tagline">Many attempts, one direction.</p>
+        </div>
+        <span class="specimen-count" id="specimen-count">03 / 03</span>
+      </div>
+
+      <div class="preview-wrap">
+        <div class="hero-frame" id="hero-frame">
+          <div class="hero-art" id="hero-art"></div>
+        </div>
+        <p class="hero-caption"><span id="mark-caption">Three clear routes. Earlier attempts gather behind.</span><span class="caption-rule" aria-hidden="true"></span></p>
+      </div>
+
+      <div class="scales" aria-label="Preview at real display sizes">
+        <div class="scales-title"><span>At actual size</span><span class="scales-rule" aria-hidden="true"></span></div>
+        <div class="scale-row">
+          <div class="scale-sample avatar-sample">
+            <div class="sample-art" id="sample-avatar"></div>
+            <div class="sample-meta"><strong>Avatar</strong><span>Round crop · 52 px</span></div>
+          </div>
+          <div class="scale-sample app-sample">
+            <div class="sample-art" id="sample-app"></div>
+            <div class="sample-meta"><strong>Mod icon</strong><span>44 px · dark bar</span></div>
+          </div>
+          <div class="scale-sample white-sample">
+            <div class="sample-art" id="sample-white"></div>
+            <div class="sample-meta"><strong>On light</strong><span>40 px · light page</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="directions" role="radiogroup" aria-label="Choose a direction">
+        <button type="button" class="direction-card" data-direction="trace" role="radio" aria-checked="false" tabindex="-1">
+          <span class="direction-thumb" data-thumb="trace"></span>
+          <span class="direction-copy"><small>Direction 01</small><strong>Trace</strong><span>One route, found.</span></span>
+        </button>
+        <button type="button" class="direction-card" data-direction="orbit" role="radio" aria-checked="false" tabindex="-1">
+          <span class="direction-thumb" data-thumb="orbit"></span>
+          <span class="direction-copy"><small>Direction 02</small><strong>Orbit</strong><span>Practice comes around.</span></span>
+        </button>
+        <button type="button" class="direction-card" data-direction="weave" role="radio" aria-checked="true">
+          <span class="direction-thumb" data-thumb="weave"></span>
+          <span class="direction-copy"><small>Direction 03</small><strong>Weave</strong><span>Many attempts, one direction.</span></span>
+        </button>
+      </div>
+    </section>
+
+    <!-- RIGHT: controls -->
+    <aside class="controls" aria-label="Icon controls">
+      <div class="controls-head">
+        <h2>Shape the mark</h2>
+        <button type="button" class="text-button" id="reset">Reset</button>
+      </div>
+      <div class="control-scroll">
+        <p class="direction-description" id="direction-description">Older attempts fade behind three clear routes as they braid toward one square: the player’s icon, waiting at the end.</p>
+
+        <div class="control-group">
+          <div class="group-title"><span>Stroke</span><output id="stroke-out" for="stroke">30</output></div>
+          <input id="stroke" type="range" min="16" max="44" step="1" value="30" aria-label="Stroke thickness">
+        </div>
+
+        <div class="control-group">
+          <div class="group-title"><span>Arrival point</span><output id="head-out" for="head">36</output></div>
+          <input id="head" type="range" min="16" max="46" step="1" value="36" aria-label="Arrival point size">
+          <div class="shape-options" id="head-shape-options" role="radiogroup" aria-label="Arrival marker shape"></div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-title"><span id="echoes-label">Earlier passes</span><output id="echoes-out" for="echoes">5</output></div>
+          <input id="echoes" type="range" min="0" max="6" step="1" value="5" aria-label="Number of earlier passes">
+        </div>
+
+        <div class="control-group">
+          <div class="group-title"><span>Corner softness</span><output id="corner-out" for="corner">92</output></div>
+          <input id="corner" type="range" min="32" max="120" step="1" value="92" aria-label="Tile corner radius">
+        </div>
+
+        <div class="control-group">
+          <div class="group-title"><span>Route light</span><button type="button" class="hex-button" id="accent-hex" title="Click to type a hex color">#7FF1D4</button></div>
+          <div class="swatches" id="accent-swatches" role="radiogroup" aria-label="Route light colors"></div>
+        </div>
+
+        <div class="control-group">
+          <div class="group-title"><span>Tile</span><output id="tile-out">Deep ink</output></div>
+          <div class="tiles" id="tile-options" role="radiogroup" aria-label="Tile background"></div>
+        </div>
+
+        <div class="export-block">
+          <div class="group-title"><span>Take it further</span></div>
+          <p>Happy with a mark? Copy or download its vector SVG. Or copy the settings so we can resume from this exact version.</p>
+          <div class="button-row">
+            <button type="button" class="button primary" id="copy-svg">Copy SVG</button>
+            <button type="button" class="button" id="download-svg">Download SVG</button>
+          </div>
+          <button type="button" class="button subtle" id="copy-settings">Copy settings</button>
+          <p class="status" id="status" role="status" aria-live="polite"></p>
+        </div>
+      </div>
+      <p class="footnote">Nothing is uploaded. <span>Your icon is not replaced automatically.</span></p>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <span>PatternSeeker <span class="dim">/</span> A41</span>
+    <span class="dim">Taken from the work, not from the win.</span>
+  </footer>
+
+  <script src="marks.js"></script>
+  <script src="studio.js"></script>
+</body>
+</html>
