@@ -10,6 +10,7 @@
 #include <Geode/ui/Scrollbar.hpp>
 #include <Geode/ui/SliderNode.hpp>
 #include <Geode/utils/file.hpp>
+#include <asp/fs/fs.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -17,7 +18,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits>
+#include <new>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -42,7 +45,11 @@ constexpr float kDisplaySimplifyTolerance = 0.6f;
 constexpr float kMaxSegmentLength = 250.0f;
 
 bool g_renderPaths = true;
+bool g_renderCurrentTrail = true;
 bool g_onlyShowOnDeath = false;
+bool g_onlyShowInPracticeMode = false;
+bool g_onlyShowInStartPos = false;
+bool g_backupPaths = true;
 bool g_recordPaths = true;
 float g_trailThickness = kDefaultTrailThickness;
 float g_trailOpacity = kDefaultTrailOpacity;
@@ -61,6 +68,35 @@ int g_diedTailSamples = kMinDiedTailSamples;
 int g_renderPointBudget = kDefaultRenderPointBudget;
 std::uint32_t g_holdMaskP1 = 0;
 std::uint32_t g_holdMaskP2 = 0;
+
+bool recordedPathsAllowedByContext(GJBaseGameLayer const* layer) {
+    if (!layer) {
+        return false;
+    }
+    if (g_onlyShowInPracticeMode && !layer->m_isPracticeMode) {
+        return false;
+    }
+    if (g_onlyShowInStartPos && !layer->m_startPosObject) {
+        return false;
+    }
+    return true;
+}
+
+bool recordedPathsHiddenByOnlyDeath(
+    bool attemptActive,
+    bool waitingForRespawn,
+    bool sawDeadWhileWaiting,
+    PlayerObject* player
+) {
+    if (!g_onlyShowOnDeath) {
+        return false;
+    }
+    // Hide during an attempt. Once a death has occurred, also hide as soon as
+    // the respawned player is alive, before the new-attempt debounce finishes.
+    // This covers platformer respawns that do not go through resetLevel.
+    return attemptActive || (waitingForRespawn && sawDeadWhileWaiting && player &&
+        !player->m_isDead);
+}
 
 struct DisplayPoint {
     CCPoint point;
@@ -462,6 +498,42 @@ asp::fs::Path pathsFilePath() {
     return Mod::get()->getSaveDir() / "paths.bin";
 }
 
+bool writeStoreFileAtomically(
+    asp::fs::PathView path,
+    std::vector<std::uint8_t> const& data
+) {
+    asp::fs::Path temporary = path;
+    temporary += ".tmp";
+
+    auto written = utils::file::writeBinary(temporary, data);
+    if (written.isErr()) {
+        (void) asp::fs::remove(temporary);
+        log::warn("[PatternSeeker] Could not write path store temporary file: {}", written.unwrapErr());
+        return false;
+    }
+
+    auto writtenSize = asp::fs::fileSize(temporary);
+    if (writtenSize.isErr() || writtenSize.unwrap() != data.size()) {
+        log::warn(
+            "[PatternSeeker] Path store temporary file is incomplete (expected {} bytes).",
+            data.size()
+        );
+        (void) asp::fs::remove(temporary);
+        return false;
+    }
+
+    // rename replaces the destination atomically on both POSIX (Android/macOS)
+    // and Windows. Unlike Geode's writeBinarySafe, this does not fall back to
+    // truncating the live store on Android.
+    auto renamed = asp::fs::rename(temporary, path);
+    if (renamed.isErr()) {
+        log::warn("[PatternSeeker] Could not replace path store: {}", renamed.unwrapErr());
+        (void) asp::fs::remove(temporary);
+        return false;
+    }
+    return true;
+}
+
 bool normalizeLegacyDeathStates(std::vector<std::uint8_t>& states) {
     std::uint8_t firstNormal = SampleReleased;
     for (const auto state : states) {
@@ -486,21 +558,14 @@ bool normalizeLegacyDeathStates(std::vector<std::uint8_t>& states) {
     return hadDied;
 }
 
-void loadPathsFromDisk() {
-    g_pathsByLevel.clear();
-
-    const auto path = pathsFilePath();
-    if (!path.exists()) {
-        log::info("[PatternSeeker] No saved paths yet ({}).", path.string());
-        return;
-    }
-
-    auto binary = utils::file::readBinary(path);
-    if (binary.isErr()) {
-        log::warn("[PatternSeeker] Could not read saved paths: {}", binary.unwrapErr());
-        return;
-    }
-    auto data = std::move(binary).unwrap();
+bool parsePathStore(
+    std::vector<std::uint8_t> const& data,
+    std::string const& sourceName,
+    std::unordered_map<std::string, LevelRecord>& loaded,
+    std::size_t& totalPaths
+) {
+    loaded.clear();
+    totalPaths = 0;
     ByteCursor cursor(data);
 
     std::string magic;
@@ -509,12 +574,14 @@ void loadPathsFromDisk() {
     if (!cursor.readString(magic) || magic != "PSEEKER" ||
         !cursor.read(version) || version < 1 || version > kPathStoreVersion ||
         !cursor.read(levelCount)) {
-        log::warn("[PatternSeeker] Saved path file has an unsupported or corrupt header; ignoring it.");
-        return;
+        log::warn(
+            "[PatternSeeker] Saved path store {} has an unsupported or corrupt header; "
+            "ignoring that copy.",
+            sourceName
+        );
+        return false;
     }
 
-    std::unordered_map<std::string, LevelRecord> loaded;
-    std::size_t totalPaths = 0;
     bool valid = true;
     for (std::uint32_t levelIndex = 0; levelIndex < levelCount && valid; ++levelIndex) {
         std::string key;
@@ -569,41 +636,136 @@ void loadPathsFromDisk() {
     }
 
     if (!valid || !cursor.atEnd()) {
-        log::warn("[PatternSeeker] Saved path file is corrupt or incomplete; ignoring it.");
+        log::warn(
+            "[PatternSeeker] Saved path store {} is corrupt or incomplete; ignoring that copy.",
+            sourceName
+        );
+        return false;
+    }
+
+    return true;
+}
+
+void loadPathsFromDisk() {
+    g_pathsByLevel.clear();
+
+    const auto primary = pathsFilePath();
+    auto backup = primary;
+    backup += ".bak";
+    const bool primaryExists = primary.exists();
+    const bool backupExists = backup.exists();
+    if (!primaryExists && !backupExists) {
+        log::info("[PatternSeeker] No saved paths yet ({}).", primary.string());
         return;
     }
 
-    g_pathsByLevel = std::move(loaded);
-    log::info(
-        "[PatternSeeker] Loaded {} saved path(s) across {} level(s) from disk.",
-        totalPaths,
-        g_pathsByLevel.size()
+    auto tryLoad = [&](asp::fs::PathView path) -> bool {
+        auto binary = utils::file::readBinary(path);
+        if (binary.isErr()) {
+            log::warn(
+                "[PatternSeeker] Could not read saved paths from {}: {}",
+                path.string(),
+                binary.unwrapErr()
+            );
+            return false;
+        }
+        auto data = std::move(binary).unwrap();
+        std::unordered_map<std::string, LevelRecord> loaded;
+        std::size_t totalPaths = 0;
+        if (!parsePathStore(data, path.string(), loaded, totalPaths)) {
+            return false;
+        }
+        if (path == primary) {
+            // Keep the backup current as soon as a valid primary is opened,
+            // without waiting for another attempt to finish.
+            if (g_backupPaths) {
+                (void)writeStoreFileAtomically(backup, data);
+            }
+        } else if (path == backup) {
+            if (writeStoreFileAtomically(primary, data)) {
+                log::info("[PatternSeeker] Repaired the primary path store from backup.");
+            }
+        }
+        g_pathsByLevel = std::move(loaded);
+        log::info(
+            "[PatternSeeker] Loaded {} saved path(s) across {} level(s) from {}.",
+            totalPaths,
+            g_pathsByLevel.size(),
+            path.string()
+        );
+        return true;
+    };
+
+    if (primaryExists && tryLoad(primary)) {
+        return;
+    }
+    if (backupExists && tryLoad(backup)) {
+        log::warn(
+            "[PatternSeeker] Recovered saved paths from backup {}.",
+            backup.string()
+        );
+        return;
+    }
+    log::warn(
+        "[PatternSeeker] No readable saved path store was found; starting with an empty "
+        "in-memory store. The damaged files are left on disk."
     );
 }
 
 void savePathsToDisk() {
-    std::vector<std::uint8_t> out;
-    appendString(out, "PSEEKER");
-    appendValue<std::uint32_t>(out, kPathStoreVersion);
-    appendValue<std::uint32_t>(out, static_cast<std::uint32_t>(g_pathsByLevel.size()));
-
-    for (auto const& [key, record] : g_pathsByLevel) {
-        appendString(out, key);
-        appendValue<std::uint32_t>(out, static_cast<std::uint32_t>(record.attempts.size()));
-        for (auto const& attempt : record.attempts) {
-            appendValue<std::uint64_t>(out, attempt.samples);
-            appendValue<std::uint8_t>(out, static_cast<std::uint8_t>(attempt.completed ? 1 : 0));
-            appendValue<std::uint8_t>(out, static_cast<std::uint8_t>(attempt.died ? 1 : 0));
-            appendPoints(out, attempt.p1);
-            appendPoints(out, attempt.p2);
-            appendStateBytes(out, attempt.p1, attempt.p1States);
-            appendStateBytes(out, attempt.p2, attempt.p2States);
+    try {
+        constexpr std::size_t kHeaderSize = 4 + 7 + 4 + 4;
+        std::size_t projectedSize = kHeaderSize;
+        for (auto const& [key, record] : g_pathsByLevel) {
+            projectedSize += 4 + key.size() + 4;
+            for (auto const& attempt : record.attempts) {
+                projectedSize += 18 + 9 * (attempt.p1.size() + attempt.p2.size());
+            }
         }
-    }
 
-    auto saved = utils::file::writeBinarySafe(pathsFilePath(), out);
-    if (saved.isErr()) {
-        log::warn("[PatternSeeker] Could not save paths: {}", saved.unwrapErr());
+        std::vector<std::uint8_t> out;
+        out.reserve(projectedSize);
+        appendString(out, "PSEEKER");
+        appendValue<std::uint32_t>(out, kPathStoreVersion);
+        appendValue<std::uint32_t>(out, static_cast<std::uint32_t>(g_pathsByLevel.size()));
+
+        for (auto const& [key, record] : g_pathsByLevel) {
+            appendString(out, key);
+            appendValue<std::uint32_t>(out, static_cast<std::uint32_t>(record.attempts.size()));
+            for (auto const& attempt : record.attempts) {
+                appendValue<std::uint64_t>(out, attempt.samples);
+                appendValue<std::uint8_t>(out, static_cast<std::uint8_t>(attempt.completed ? 1 : 0));
+                appendValue<std::uint8_t>(out, static_cast<std::uint8_t>(attempt.died ? 1 : 0));
+                appendPoints(out, attempt.p1);
+                appendPoints(out, attempt.p2);
+                appendStateBytes(out, attempt.p1, attempt.p1States);
+                appendStateBytes(out, attempt.p2, attempt.p2States);
+            }
+        }
+
+        const auto primary = pathsFilePath();
+        if (!writeStoreFileAtomically(primary, out)) {
+            log::warn(
+                "[PatternSeeker] Saved path store was not replaced; the previous file is intact."
+            );
+            return;
+        }
+
+        if (g_backupPaths) {
+            auto backup = primary;
+            backup += ".bak";
+            if (!writeStoreFileAtomically(backup, out)) {
+                log::warn(
+                    "[PatternSeeker] Saved paths, but could not update backup {}.",
+                    backup.string()
+                );
+            }
+        }
+    } catch (std::bad_alloc const&) {
+        log::error(
+            "[PatternSeeker] Not enough memory to serialize the path store; "
+            "the previous store was left untouched."
+        );
     }
 }
 
@@ -611,29 +773,40 @@ void savePathsToDisk() {
 
 class $modify(PatternSeekerPlayLayer, PlayLayer) {
     struct Fields {
-        // Mirrors Editor Trail In-Game's current-attempt draw node.
+        // Accurate live overlay for the in-progress attempt, separate from
+        // saved paths and from the recording toggle.
         CCDrawNode* liveTrail = nullptr;
         // Holds completed/finished attempt paths so they persist across resets.
         CCDrawNode* historyTrail = nullptr;
         bool ready = false;
         bool attemptActive = false;
+        bool savingAttempt = false;
         bool waitingForRespawn = false;
         bool sawDeadWhileWaiting = false;
         std::uint64_t framesSinceDestroy = 0;
         std::uint64_t pausedFrames = 0;
         std::chrono::steady_clock::time_point attemptStartedAt;
         std::string levelKey;
+        // The live overlay is tracked for the whole attempt, independently of
+        // recording, so toggling it on always shows the accurate current path.
+        std::vector<CCPoint> liveP1;
+        std::vector<CCPoint> liveP2;
+        // Pending capture of the attempt currently being recorded.
         RecordedPath current;
     };
 
     void applyTrailVisibility() {
         auto f = m_fields.self();
         if (f->liveTrail) {
-            f->liveTrail->setVisible(g_renderPaths && !g_onlyShowOnDeath);
+            f->liveTrail->setVisible(g_renderCurrentTrail);
         }
         if (f->historyTrail) {
             f->historyTrail->setVisible(
-                g_renderPaths && (!g_onlyShowOnDeath || !f->attemptActive)
+                g_renderPaths && recordedPathsAllowedByContext(this) &&
+                !recordedPathsHiddenByOnlyDeath(
+                    f->attemptActive, f->waitingForRespawn, f->sawDeadWhileWaiting,
+                    m_player1
+                )
             );
         }
     }
@@ -679,7 +852,10 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         if (f->liveTrail) {
             f->liveTrail->clear();
         }
+        f->liveP1.clear();
+        f->liveP2.clear();
         f->current = RecordedPath{};
+        f->savingAttempt = g_recordPaths;
         f->pausedFrames = 0;
         f->attemptStartedAt = std::chrono::steady_clock::now();
         f->attemptActive = true;
@@ -692,7 +868,27 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         // a real postUpdate frame becomes the start of the path instead.
     }
 
-    void appendSample(
+    void appendLiveSample(PlayerObject* player, std::vector<CCPoint>& points) {
+        if (!player) {
+            return;
+        }
+        auto f = m_fields.self();
+        const auto position = player->getPosition();
+        if (points.empty()) {
+            points.push_back(position);
+            return;
+        }
+        const auto previous = points.back();
+        if (position.x == previous.x && position.y == previous.y) {
+            return;
+        }
+        if (f->liveTrail) {
+            drawPathSegment(f->liveTrail, previous, position, currentColor());
+        }
+        points.push_back(position);
+    }
+
+    void appendSaveSample(
         PlayerObject* player,
         std::vector<CCPoint>& points,
         std::vector<std::uint8_t>& states,
@@ -701,7 +897,6 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         if (!player) {
             return;
         }
-        auto f = m_fields.self();
         const auto position = player->getPosition();
         const auto state = static_cast<std::uint8_t>(holding ? SampleHolding : SampleReleased);
         if (points.empty()) {
@@ -713,31 +908,40 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         if (position.x == previous.x && position.y == previous.y) {
             return;
         }
-        if (f->liveTrail) {
-            drawPathSegment(f->liveTrail, previous, position, currentColor());
-        }
         points.push_back(position);
         states.push_back(state);
     }
 
     // Called after each rendered gameplay frame while an attempt is active.
     // Sampling at frame resolution keeps this independent of physics tick-rate
-    // settings; duplicate positions are ignored by appendSample.
+    // settings; adjacent duplicate positions are ignored.
     void samplePathFrame() {
         auto f = m_fields.self();
         if (!f->attemptActive) {
             return;
         }
-        if (!g_recordPaths || (m_player1 && m_player1->m_isDead)) {
+        if (m_player1 && m_player1->m_isDead) {
             return;
         }
         if (m_isPaused) {
-            ++f->pausedFrames;
+            if (f->savingAttempt) {
+                ++f->pausedFrames;
+            }
             return;
         }
-        appendSample(m_player1, f->current.p1, f->current.p1States, g_holdMaskP1 != 0);
+        // The current trail is a live overlay, so keep its geometry whether or
+        // not this attempt is being recorded. It follows the player's actual
+        // positions and resets with the attempt, like a vanilla trail effect.
+        appendLiveSample(m_player1, f->liveP1);
         if (m_gameState.m_isDualMode) {
-            appendSample(m_player2, f->current.p2, f->current.p2States, g_holdMaskP2 != 0);
+            appendLiveSample(m_player2, f->liveP2);
+        }
+        if (!g_recordPaths || !f->savingAttempt) {
+            return;
+        }
+        appendSaveSample(m_player1, f->current.p1, f->current.p1States, g_holdMaskP1 != 0);
+        if (m_gameState.m_isDualMode) {
+            appendSaveSample(m_player2, f->current.p2, f->current.p2States, g_holdMaskP2 != 0);
         }
         ++f->current.samples;
     }
@@ -752,10 +956,13 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         f->sawDeadWhileWaiting = false;
         f->framesSinceDestroy = 0;
         this->applyTrailVisibility();
-        if (!g_recordPaths) {
-            if (f->liveTrail) {
-                f->liveTrail->clear();
-            }
+        if (f->liveTrail) {
+            f->liveTrail->clear();
+        }
+        f->liveP1.clear();
+        f->liveP2.clear();
+        if (!g_recordPaths || !f->savingAttempt) {
+            f->savingAttempt = false;
             f->current = RecordedPath{};
             return;
         }
@@ -776,9 +983,7 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
                 elapsed,
                 reason
             );
-            if (f->liveTrail) {
-                f->liveTrail->clear();
-            }
+            f->savingAttempt = false;
             f->current = RecordedPath{};
             return;
         }
@@ -786,9 +991,7 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         const auto p1Start = p1Count > 0 ? f->current.p1.front() : CCPoint{0.0f, 0.0f};
         const auto p1End = p1Count > 0 ? f->current.p1.back() : CCPoint{0.0f, 0.0f};
         f->current.completed = completed;
-        if (f->liveTrail) {
-            f->liveTrail->clear();
-        }
+        f->savingAttempt = false;
 
         auto& record = g_pathsByLevel[f->levelKey];
         record.attempts.push_back(std::move(f->current));
@@ -824,17 +1027,19 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         g_holdMaskP1 = 0;
         g_holdMaskP2 = 0;
 
-        auto makeTrailNode = [&](char const* id, int zOrder) {
+        auto makeTrailNode = [&](char const* id, int zOrder, bool visible) {
             auto* node = CCDrawNode::create();
             node->setID(id);
             node->setBlendFunc({GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA});
             node->m_bUseArea = false;
-            node->setVisible(g_renderPaths);
+            node->setVisible(visible);
             m_objectLayer->addChild(node, zOrder);
             return node;
         };
-        f->historyTrail = makeTrailNode("pattern-seeker-history"_spr, 500);
-        f->liveTrail = makeTrailNode("pattern-seeker-current"_spr, 501);
+        f->historyTrail = makeTrailNode("pattern-seeker-history"_spr, 500, g_renderPaths);
+        f->liveTrail = makeTrailNode(
+            "pattern-seeker-current"_spr, 501, g_renderCurrentTrail
+        );
         this->placeTrailsBelowPlayer();
         log::info(
             "[PatternSeeker] Trail z-order set below player (player z={}, live z={}, history z={}).",
@@ -877,6 +1082,13 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         }
     }
 
+    void togglePracticeMode(bool practiceMode) {
+        PlayLayer::togglePracticeMode(practiceMode);
+        if (m_fields->ready) {
+            this->applyTrailVisibility();
+        }
+    }
+
     // Pause-menu restart (and some retry buttons) go through this instead of
     // resetLevel. Without this hook the previous attempt is finalized on
     // death, but the next attempt never becomes active again.
@@ -896,8 +1108,8 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         if (!f->ready) {
             return;
         }
-        // Re-assert every frame, like Editor Trail In-Game does. This keeps the
-        // world-space trail nodes visible whenever the pause UI / settings change.
+        // Re-assert every frame so the world-space trail nodes stay in sync
+        // with the independent current-trail and recorded-path toggles.
         this->applyTrailVisibility();
         this->placeTrailsBelowPlayer();
 
@@ -908,8 +1120,7 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         if (f->waitingForRespawn) {
             ++f->framesSinceDestroy;
         }
-        if (!f->attemptActive && f->waitingForRespawn && !m_isPaused && m_player1 &&
-            g_recordPaths) {
+        if (!f->attemptActive && f->waitingForRespawn && !m_isPaused && m_player1) {
             if (m_player1->m_isDead) {
                 f->sawDeadWhileWaiting = true;
             } else if (f->sawDeadWhileWaiting && f->framesSinceDestroy >= 8) {
@@ -925,7 +1136,8 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
 
     void destroyPlayer(PlayerObject* player, GameObject* object) {
         auto f = m_fields.self();
-        if (f->attemptActive) {
+        const bool endedActiveAttempt = f->attemptActive;
+        if (endedActiveAttempt) {
             // The died-colored tail is derived from this flag and the current
             // Died tail setting at draw time, so changing the slider later
             // recolors every saved death attempt in both directions.
@@ -933,10 +1145,12 @@ class $modify(PatternSeekerPlayLayer, PlayLayer) {
         }
         this->finishAttempt(false, "death");
         PlayLayer::destroyPlayer(player, object);
-        if (f->waitingForRespawn) {
+        if (endedActiveAttempt && f->waitingForRespawn) {
             // postUpdate does not run while the game holds the death screen
             // for a late respawn, so record the dead side of the transition
             // here. The next postUpdate with a live player starts a new path.
+            // Platformer can deliver repeated destroyPlayer calls while the
+            // same death is settling; those must not restart the debounce.
             f->sawDeadWhileWaiting = true;
             f->framesSinceDestroy = 0;
         }
@@ -980,11 +1194,15 @@ void syncPathNodeVisibility() {
     }
     auto f = static_cast<PatternSeekerPlayLayer*>(playLayer)->m_fields.self();
     if (f->liveTrail) {
-        f->liveTrail->setVisible(g_renderPaths && !g_onlyShowOnDeath);
+        f->liveTrail->setVisible(g_renderCurrentTrail);
     }
     if (f->historyTrail) {
         f->historyTrail->setVisible(
-            g_renderPaths && (!g_onlyShowOnDeath || !f->attemptActive)
+            g_renderPaths && recordedPathsAllowedByContext(playLayer) &&
+            !recordedPathsHiddenByOnlyDeath(
+                f->attemptActive, f->waitingForRespawn, f->sawDeadWhileWaiting,
+                playLayer->m_player1
+            )
         );
     }
 }
@@ -1006,32 +1224,25 @@ void refreshTrailAppearance() {
     if (f->liveTrail) {
         f->liveTrail->clear();
         if (f->attemptActive) {
-            drawCurrentPolyline(f->liveTrail, f->current.p1);
-            drawCurrentPolyline(f->liveTrail, f->current.p2);
+            drawCurrentPolyline(f->liveTrail, f->liveP1);
+            drawCurrentPolyline(f->liveTrail, f->liveP2);
         }
     }
 
     syncPathNodeVisibility();
 }
 
-void resetCurrentRecordingForToggle() {
+void resetPathCaptureForToggle() {
     auto* playLayer = PlayLayer::get();
     if (!playLayer) {
         return;
     }
     auto f = static_cast<PatternSeekerPlayLayer*>(playLayer)->m_fields.self();
-    if (f->liveTrail) {
-        f->liveTrail->clear();
-    }
     f->current = RecordedPath{};
+    f->savingAttempt = g_recordPaths && f->attemptActive && playLayer->m_player1 &&
+        !playLayer->m_player1->m_isDead;
     f->pausedFrames = 0;
     f->attemptStartedAt = std::chrono::steady_clock::now();
-    if (g_recordPaths) {
-        f->attemptActive = true;
-        f->waitingForRespawn = false;
-        f->sawDeadWhileWaiting = false;
-        f->framesSinceDestroy = 0;
-    }
     refreshTrailAppearance();
 }
 
@@ -1045,9 +1256,9 @@ std::size_t recordedPathCountForCurrentLevel() {
     if (const auto found = g_pathsByLevel.find(f->levelKey); found != g_pathsByLevel.end()) {
         count = found->second.attempts.size();
     }
-    if (f->attemptActive &&
+    if (f->attemptActive && f->savingAttempt &&
         (hasDrawableSegment(f->current.p1) || hasDrawableSegment(f->current.p2))) {
-        ++count; // include the attempt currently being drawn
+        ++count; // include the portion currently being captured
     }
     return count;
 }
@@ -1074,10 +1285,18 @@ protected:
     CCLabelBMFont* m_budgetLabel = nullptr;
     CCSprite* m_renderOnSprite = nullptr;
     CCSprite* m_renderOffSprite = nullptr;
+    CCSprite* m_currentTrailOnSprite = nullptr;
+    CCSprite* m_currentTrailOffSprite = nullptr;
     CCSprite* m_recordOnSprite = nullptr;
     CCSprite* m_recordOffSprite = nullptr;
     CCSprite* m_deathOnSprite = nullptr;
     CCSprite* m_deathOffSprite = nullptr;
+    CCSprite* m_practiceOnlyOnSprite = nullptr;
+    CCSprite* m_practiceOnlyOffSprite = nullptr;
+    CCSprite* m_startPosOnlyOnSprite = nullptr;
+    CCSprite* m_startPosOnlyOffSprite = nullptr;
+    CCSprite* m_backupOnSprite = nullptr;
+    CCSprite* m_backupOffSprite = nullptr;
     ColorChannelSprite* m_releasedSwatch = nullptr;
     ColorChannelSprite* m_holdingSwatch = nullptr;
     ColorChannelSprite* m_diedSwatch = nullptr;
@@ -1122,11 +1341,35 @@ protected:
         if (m_renderOffSprite) {
             m_renderOffSprite->setVisible(!g_renderPaths);
         }
+        if (m_currentTrailOnSprite) {
+            m_currentTrailOnSprite->setVisible(g_renderCurrentTrail);
+        }
+        if (m_currentTrailOffSprite) {
+            m_currentTrailOffSprite->setVisible(!g_renderCurrentTrail);
+        }
         if (m_deathOnSprite) {
             m_deathOnSprite->setVisible(g_onlyShowOnDeath);
         }
         if (m_deathOffSprite) {
             m_deathOffSprite->setVisible(!g_onlyShowOnDeath);
+        }
+        if (m_practiceOnlyOnSprite) {
+            m_practiceOnlyOnSprite->setVisible(g_onlyShowInPracticeMode);
+        }
+        if (m_practiceOnlyOffSprite) {
+            m_practiceOnlyOffSprite->setVisible(!g_onlyShowInPracticeMode);
+        }
+        if (m_startPosOnlyOnSprite) {
+            m_startPosOnlyOnSprite->setVisible(g_onlyShowInStartPos);
+        }
+        if (m_startPosOnlyOffSprite) {
+            m_startPosOnlyOffSprite->setVisible(!g_onlyShowInStartPos);
+        }
+        if (m_backupOnSprite) {
+            m_backupOnSprite->setVisible(g_backupPaths);
+        }
+        if (m_backupOffSprite) {
+            m_backupOffSprite->setVisible(!g_backupPaths);
         }
         if (m_recordOnSprite) {
             m_recordOnSprite->setVisible(g_recordPaths);
@@ -1175,11 +1418,11 @@ protected:
         swatch->setID(id);
 
         auto button = CCMenuItemSpriteExtra::create(swatch, this, selector);
-        m_menu->addChildAtPosition(button, Anchor::Center, ccp(x, -194.0f));
+        m_menu->addChildAtPosition(button, Anchor::Center, ccp(x, -314.0f));
 
         auto label = CCLabelBMFont::create(labelText, "bigFont.fnt");
         label->setScale(0.4f);
-        m_page->addChildAtPosition(label, Anchor::Center, ccp(x, -219.0f));
+        m_page->addChildAtPosition(label, Anchor::Center, ccp(x, -339.0f));
     }
 
     void setSampleColor(std::uint8_t state, ccColor3B color) {
@@ -1230,17 +1473,17 @@ protected:
         m_scroll->setID("pattern-seeker-scroll"_spr);
         m_scroll->ignoreAnchorPointForPosition(false);
         m_scroll->setAnchorPoint({0.5f, 0.5f});
-        m_scroll->m_contentLayer->setContentSize({360.0f, 563.0f});
+        m_scroll->m_contentLayer->setContentSize({360.0f, 683.0f});
 
         m_page = CCNode::create();
-        m_page->setContentSize({360.0f, 700.0f});
+        m_page->setContentSize({360.0f, 940.0f});
         m_page->setAnchorPoint({0.0f, 0.0f});
         m_scroll->m_contentLayer->addChild(m_page);
 
         m_menu = CCMenu::create();
         m_menu->setContentSize({0.0f, 0.0f});
         m_menu->setAnchorPoint({0.0f, 0.0f});
-        m_menu->setPosition({180.0f, 350.0f});
+        m_menu->setPosition({180.0f, 470.0f});
         m_page->addChild(m_menu, 10);
 
         m_mainLayer->addChildAtPosition(m_scroll, Anchor::Center, ccp(0.0f, -10.0f));
@@ -1280,10 +1523,38 @@ protected:
         );
         m_menu->addChildAtPosition(toggle, Anchor::Center, ccp(-62.0f, 128.0f));
 
-        auto toggleLabel = CCLabelBMFont::create("Render paths", "bigFont.fnt");
+        auto toggleLabel = CCLabelBMFont::create("Render recorded paths", "bigFont.fnt");
         toggleLabel->setAnchorPoint({0.0f, 0.5f});
-        toggleLabel->setScale(0.55f);
+        toggleLabel->setScale(0.5f);
         m_page->addChildAtPosition(toggleLabel, Anchor::Center, ccp(-27.0f, 128.0f));
+
+        auto currentTrailToggle = this->createCheckbox(
+            g_renderCurrentTrail,
+            menu_selector(PathsPopup::onCurrentTrailToggle),
+            "pattern-seeker-current-trail-toggle"_spr,
+            m_currentTrailOnSprite,
+            m_currentTrailOffSprite
+        );
+        m_menu->addChildAtPosition(currentTrailToggle, Anchor::Center, ccp(-62.0f, 98.0f));
+
+        auto currentTrailLabel = CCLabelBMFont::create("Render current trail", "bigFont.fnt");
+        currentTrailLabel->setAnchorPoint({0.0f, 0.5f});
+        currentTrailLabel->setScale(0.42f);
+        m_page->addChildAtPosition(currentTrailLabel, Anchor::Center, ccp(-27.0f, 98.0f));
+
+        // Current trail is a live overlay rather than a saved-path type, so its
+        // color sits with its own render toggle instead of the three sample types.
+        m_currentSwatch = ColorChannelSprite::create();
+        m_currentSwatch->setScale(0.65f);
+        m_currentSwatch->setColor(g_currentColor);
+        m_currentSwatch->updateOpacity(1.0f);
+        m_currentSwatch->setID("pattern-seeker-current-color"_spr);
+        auto currentColorButton = CCMenuItemSpriteExtra::create(
+            m_currentSwatch,
+            this,
+            menu_selector(PathsPopup::onCurrentColor)
+        );
+        m_menu->addChildAtPosition(currentColorButton, Anchor::Center, ccp(148.0f, 98.0f));
 
         auto deathToggle = this->createCheckbox(
             g_onlyShowOnDeath,
@@ -1292,19 +1563,61 @@ protected:
             m_deathOnSprite,
             m_deathOffSprite
         );
-        m_menu->addChildAtPosition(deathToggle, Anchor::Center, ccp(-62.0f, 98.0f));
+        m_menu->addChildAtPosition(deathToggle, Anchor::Center, ccp(-62.0f, 68.0f));
 
-        auto deathLabel = CCLabelBMFont::create("Only show on death", "bigFont.fnt");
+        auto deathLabel = CCLabelBMFont::create("Only show recorded on death", "bigFont.fnt");
         deathLabel->setAnchorPoint({0.0f, 0.5f});
-        deathLabel->setScale(0.5f);
-        m_page->addChildAtPosition(deathLabel, Anchor::Center, ccp(-27.0f, 98.0f));
+        deathLabel->setScale(0.38f);
+        m_page->addChildAtPosition(deathLabel, Anchor::Center, ccp(-27.0f, 68.0f));
+
+        auto practiceOnlyToggle = this->createCheckbox(
+            g_onlyShowInPracticeMode,
+            menu_selector(PathsPopup::onPracticeOnlyToggle),
+            "pattern-seeker-practice-only-toggle"_spr,
+            m_practiceOnlyOnSprite,
+            m_practiceOnlyOffSprite
+        );
+        m_menu->addChildAtPosition(practiceOnlyToggle, Anchor::Center, ccp(-62.0f, 38.0f));
+
+        auto practiceOnlyLabel = CCLabelBMFont::create("Only show in practice mode", "bigFont.fnt");
+        practiceOnlyLabel->setAnchorPoint({0.0f, 0.5f});
+        practiceOnlyLabel->setScale(0.36f);
+        m_page->addChildAtPosition(practiceOnlyLabel, Anchor::Center, ccp(-27.0f, 38.0f));
+
+        auto startPosOnlyToggle = this->createCheckbox(
+            g_onlyShowInStartPos,
+            menu_selector(PathsPopup::onStartPosOnlyToggle),
+            "pattern-seeker-startpos-only-toggle"_spr,
+            m_startPosOnlyOnSprite,
+            m_startPosOnlyOffSprite
+        );
+        m_menu->addChildAtPosition(startPosOnlyToggle, Anchor::Center, ccp(-62.0f, 8.0f));
+
+        auto startPosOnlyLabel = CCLabelBMFont::create("Only show in StartPos", "bigFont.fnt");
+        startPosOnlyLabel->setAnchorPoint({0.0f, 0.5f});
+        startPosOnlyLabel->setScale(0.38f);
+        m_page->addChildAtPosition(startPosOnlyLabel, Anchor::Center, ccp(-27.0f, 8.0f));
+
+        auto backupToggle = this->createCheckbox(
+            g_backupPaths,
+            menu_selector(PathsPopup::onBackupToggle),
+            "pattern-seeker-backup-toggle"_spr,
+            m_backupOnSprite,
+            m_backupOffSprite
+        );
+        m_menu->addChildAtPosition(backupToggle, Anchor::Center, ccp(-62.0f, -22.0f));
+
+        auto backupLabel = CCLabelBMFont::create("Back up saved paths", "bigFont.fnt");
+        backupLabel->setAnchorPoint({0.0f, 0.5f});
+        backupLabel->setScale(0.45f);
+        m_page->addChildAtPosition(backupLabel, Anchor::Center, ccp(-27.0f, -22.0f));
 
         m_thicknessLabel = CCLabelBMFont::create(
             fmt::format("Thickness: {:.1f}", g_trailThickness).c_str(),
             "bigFont.fnt"
         );
         m_thicknessLabel->setScale(0.5f);
-        m_page->addChildAtPosition(m_thicknessLabel, Anchor::Center, ccp(0.0f, 62.0f));
+        m_page->addChildAtPosition(m_thicknessLabel, Anchor::Center, ccp(0.0f, -58.0f));
 
         auto thicknessSlider = geode::SliderNode::create(
             [this](geode::SliderNode*, float value) {
@@ -1325,7 +1638,7 @@ protected:
         thicknessSlider->setMax(kMaxTrailThickness);
         thicknessSlider->setSnapStep(0.1f);
         thicknessSlider->setTouchPriority(interactionPriority);
-        m_page->addChildAtPosition(thicknessSlider, Anchor::Center, ccp(0.0f, 38.0f));
+        m_page->addChildAtPosition(thicknessSlider, Anchor::Center, ccp(0.0f, -82.0f));
         thicknessSlider->setValue(g_trailThickness);
 
         m_opacityLabel = CCLabelBMFont::create(
@@ -1333,7 +1646,7 @@ protected:
             "bigFont.fnt"
         );
         m_opacityLabel->setScale(0.5f);
-        m_page->addChildAtPosition(m_opacityLabel, Anchor::Center, ccp(0.0f, 8.0f));
+        m_page->addChildAtPosition(m_opacityLabel, Anchor::Center, ccp(0.0f, -112.0f));
 
         auto opacitySlider = geode::SliderNode::create(
             [this](geode::SliderNode*, float value) {
@@ -1354,7 +1667,7 @@ protected:
         opacitySlider->setMax(kMaxTrailOpacity);
         opacitySlider->setSnapStep(0.01f);
         opacitySlider->setTouchPriority(interactionPriority);
-        m_page->addChildAtPosition(opacitySlider, Anchor::Center, ccp(0.0f, -16.0f));
+        m_page->addChildAtPosition(opacitySlider, Anchor::Center, ccp(0.0f, -136.0f));
         opacitySlider->setValue(g_trailOpacity);
 
         m_budgetLabel = CCLabelBMFont::create(
@@ -1364,7 +1677,7 @@ protected:
             "bigFont.fnt"
         );
         m_budgetLabel->setScale(0.5f);
-        m_page->addChildAtPosition(m_budgetLabel, Anchor::Center, ccp(0.0f, -50.0f));
+        m_page->addChildAtPosition(m_budgetLabel, Anchor::Center, ccp(0.0f, -170.0f));
 
         auto budgetSlider = geode::SliderNode::create(
             [this](geode::SliderNode*, float value) {
@@ -1389,7 +1702,7 @@ protected:
         budgetSlider->setMax(static_cast<float>(kMaxRenderPointBudget));
         budgetSlider->setSnapStep(1000.0f);
         budgetSlider->setTouchPriority(interactionPriority);
-        m_page->addChildAtPosition(budgetSlider, Anchor::Center, ccp(0.0f, -72.0f));
+        m_page->addChildAtPosition(budgetSlider, Anchor::Center, ccp(0.0f, -192.0f));
         budgetSlider->setValue(static_cast<float>(g_renderPointBudget));
 
         m_diedTailLabel = CCLabelBMFont::create(
@@ -1397,7 +1710,7 @@ protected:
             "bigFont.fnt"
         );
         m_diedTailLabel->setScale(0.5f);
-        m_page->addChildAtPosition(m_diedTailLabel, Anchor::Center, ccp(0.0f, -106.0f));
+        m_page->addChildAtPosition(m_diedTailLabel, Anchor::Center, ccp(0.0f, -226.0f));
 
         auto diedTailSlider = geode::SliderNode::create(
             [this](geode::SliderNode*, float value) {
@@ -1425,23 +1738,15 @@ protected:
         diedTailSlider->setMax(static_cast<float>(kMaxDiedTailSamples));
         diedTailSlider->setSnapStep(1.0f);
         diedTailSlider->setTouchPriority(interactionPriority);
-        m_page->addChildAtPosition(diedTailSlider, Anchor::Center, ccp(0.0f, -128.0f));
+        m_page->addChildAtPosition(diedTailSlider, Anchor::Center, ccp(0.0f, -248.0f));
         diedTailSlider->setValue(static_cast<float>(g_diedTailSamples));
 
-        auto colorTitle = CCLabelBMFont::create("Path colors", "bigFont.fnt");
+        auto colorTitle = CCLabelBMFont::create("Recorded path colors", "bigFont.fnt");
         colorTitle->setScale(0.43f);
-        m_page->addChildAtPosition(colorTitle, Anchor::Center, ccp(0.0f, -162.0f));
+        m_page->addChildAtPosition(colorTitle, Anchor::Center, ccp(0.0f, -282.0f));
 
         this->addColorButton(
-            -126.0f,
-            g_currentColor,
-            menu_selector(PathsPopup::onCurrentColor),
-            "Current",
-            "pattern-seeker-current-color"_spr,
-            m_currentSwatch
-        );
-        this->addColorButton(
-            -42.0f,
+            -84.0f,
             stateBaseColor(SampleReleased),
             menu_selector(PathsPopup::onReleasedColor),
             "Released",
@@ -1449,7 +1754,7 @@ protected:
             m_releasedSwatch
         );
         this->addColorButton(
-            42.0f,
+            0.0f,
             stateBaseColor(SampleHolding),
             menu_selector(PathsPopup::onHoldingColor),
             "Holding",
@@ -1457,7 +1762,7 @@ protected:
             m_holdingSwatch
         );
         this->addColorButton(
-            126.0f,
+            84.0f,
             stateBaseColor(SampleDied),
             menu_selector(PathsPopup::onDiedColor),
             "Died",
@@ -1467,14 +1772,14 @@ protected:
 
         auto clearTitle = CCLabelBMFont::create("Clear oldest paths", "bigFont.fnt");
         clearTitle->setScale(0.43f);
-        m_page->addChildAtPosition(clearTitle, Anchor::Center, ccp(0.0f, -249.0f));
+        m_page->addChildAtPosition(clearTitle, Anchor::Center, ccp(0.0f, -369.0f));
 
         m_clearInput = geode::TextInput::create(64.0f, "1", "bigFont.fnt");
         m_clearInput->setID("pattern-seeker-clear-input"_spr);
         m_clearInput->setCommonFilter(geode::CommonFilter::Uint);
         m_clearInput->setMaxCharCount(6);
         m_clearInput->setString("1");
-        m_page->addChildAtPosition(m_clearInput, Anchor::Center, ccp(-55.0f, -277.0f));
+        m_page->addChildAtPosition(m_clearInput, Anchor::Center, ccp(-55.0f, -397.0f));
 
         auto clearSprite = ButtonSprite::create("Clear", "bigFont.fnt", "GJ_button_01.png", 0.5f);
         auto clearButton = CCMenuItemSpriteExtra::create(
@@ -1483,7 +1788,7 @@ protected:
             menu_selector(PathsPopup::onClearOldest)
         );
         clearButton->setID("pattern-seeker-clear-button"_spr);
-        m_menu->addChildAtPosition(clearButton, Anchor::Center, ccp(51.0f, -277.0f));
+        m_menu->addChildAtPosition(clearButton, Anchor::Center, ccp(51.0f, -397.0f));
 
         auto hint = CCLabelBMFont::create(
             "Recorded from icon motion.\nSaved between sessions.",
@@ -1492,7 +1797,7 @@ protected:
         hint->setAlignment(kCCTextAlignmentCenter);
         hint->setScale(0.36f);
         hint->setOpacity(165);
-        m_page->addChildAtPosition(hint, Anchor::Center, ccp(0.0f, -322.0f));
+        m_page->addChildAtPosition(hint, Anchor::Center, ccp(0.0f, -442.0f));
         m_scroll->scrollToTop();
         return true;
     }
@@ -1502,14 +1807,28 @@ protected:
         this->updateCheckboxes();
         (void)Mod::get()->setSettingValue<bool>("render-paths", g_renderPaths);
         syncPathNodeVisibility();
-        log::info("[PatternSeeker] Path rendering {}.", g_renderPaths ? "enabled" : "disabled");
+        log::info(
+            "[PatternSeeker] Recorded path rendering {}.",
+            g_renderPaths ? "enabled" : "disabled"
+        );
+    }
+
+    void onCurrentTrailToggle(CCObject*) {
+        g_renderCurrentTrail = !g_renderCurrentTrail;
+        this->updateCheckboxes();
+        (void)Mod::get()->setSettingValue<bool>("render-current-trail", g_renderCurrentTrail);
+        refreshTrailAppearance();
+        log::info(
+            "[PatternSeeker] Current trail rendering {}.",
+            g_renderCurrentTrail ? "enabled" : "disabled"
+        );
     }
 
     void onRecordToggle(CCObject*) {
         g_recordPaths = !g_recordPaths;
         this->updateCheckboxes();
         (void)Mod::get()->setSettingValue<bool>("record-paths", g_recordPaths);
-        resetCurrentRecordingForToggle();
+        resetPathCaptureForToggle();
         log::info("[PatternSeeker] Path recording {}.", g_recordPaths ? "enabled" : "disabled");
     }
 
@@ -1519,9 +1838,39 @@ protected:
         (void)Mod::get()->setSettingValue<bool>("only-show-on-death", g_onlyShowOnDeath);
         syncPathNodeVisibility();
         log::info(
-            "[PatternSeeker] Only show trace on death {}.",
+            "[PatternSeeker] Only show recorded traces on death {}.",
             g_onlyShowOnDeath ? "enabled" : "disabled"
         );
+    }
+
+    void onPracticeOnlyToggle(CCObject*) {
+        g_onlyShowInPracticeMode = !g_onlyShowInPracticeMode;
+        this->updateCheckboxes();
+        (void)Mod::get()->setSettingValue<bool>(
+            "only-show-in-practice-mode", g_onlyShowInPracticeMode
+        );
+        syncPathNodeVisibility();
+        log::info(
+            "[PatternSeeker] Only show recorded paths in practice mode {}.",
+            g_onlyShowInPracticeMode ? "enabled" : "disabled"
+        );
+    }
+
+    void onStartPosOnlyToggle(CCObject*) {
+        g_onlyShowInStartPos = !g_onlyShowInStartPos;
+        this->updateCheckboxes();
+        (void)Mod::get()->setSettingValue<bool>("only-show-in-startpos", g_onlyShowInStartPos);
+        syncPathNodeVisibility();
+        log::info(
+            "[PatternSeeker] Only show recorded paths in StartPos {}.",
+            g_onlyShowInStartPos ? "enabled" : "disabled"
+        );
+    }
+
+    void onBackupToggle(CCObject*) {
+        g_backupPaths = !g_backupPaths;
+        this->updateCheckboxes();
+        (void)Mod::get()->setSettingValue<bool>("backup-paths", g_backupPaths);
     }
 
     void onReleasedColor(CCObject*) {
@@ -1617,16 +1966,46 @@ class $modify(PatternSeekerPauseLayer, PauseLayer) {
         PauseLayer::customSetup();
 
         const auto window = CCDirector::get()->getWinSize();
-        const auto sprite = ButtonSprite::create("Paths", "bigFont.fnt", "GJ_button_01.png", 0.6f);
+        // NodeIDs' side columns are 40 units wide. Keep the control a regular
+        // square game button: the native green texture supplies the face, and
+        // the packaged outlined Weave symbol sits centered on it.
+        const auto face = CCSprite::create("GJ_button_01.png");
+        if (!face) {
+            log::error("[PatternSeeker] Missing native green pause-button texture.");
+            return;
+        }
+        if (const auto symbol = CCSprite::create("weave-symbol.png"_spr)) {
+            const auto faceSize = face->getContentSize();
+            symbol->setPosition({faceSize.width / 2.0f, faceSize.height / 2.0f});
+            face->addChild(symbol);
+        } else {
+            log::warn("[PatternSeeker] Missing packaged Weave pause-button symbol.");
+        }
         const auto button = CCMenuItemSpriteExtra::create(
-            sprite,
+            face,
             this,
             menu_selector(PatternSeekerPauseLayer::onPaths)
         );
         button->setID("pattern-seeker-pause-button"_spr);
 
-        // Keep our button out of the left/right button columns that other mods
-        // also populate. Place it in the free strip above the bottom row.
+        // NodeIDs turns the PauseLayer button columns into layouts. Joining the
+        // right column lets the layout place us among the other mod buttons
+        // instead of guessing a fixed curve position.
+        if (auto rightMenu = this->getChildByIDRecursive("right-button-menu");
+            rightMenu && rightMenu->getLayout()) {
+            rightMenu->addChild(button);
+            // NodeIDs lays its reversed columns out from the last child upward.
+            // Put ours in the first slot so it consistently sits at the top of
+            // the column, above the existing right-column buttons.
+            if (rightMenu->getChildrenCount() > 1) {
+                auto first = static_cast<CCNode*>(rightMenu->getChildren()->objectAtIndex(0));
+                rightMenu->swapChildIndices(button, first);
+            }
+            rightMenu->updateLayout();
+            return;
+        }
+
+        // Defensive fallback if NodeIDs did not set up its PauseLayer menus.
         auto menu = CCMenu::create();
         menu->setID("pattern-seeker-pause-menu"_spr);
         menu->setPosition({window.width / 2.0f, 78.0f});
@@ -1642,9 +2021,13 @@ class $modify(PatternSeekerPauseLayer, PauseLayer) {
 };
 
 $on_mod(Loaded) {
+    g_backupPaths = Mod::get()->getSettingValue<bool>("backup-paths");
     loadPathsFromDisk();
+    g_renderCurrentTrail = Mod::get()->getSettingValue<bool>("render-current-trail");
     g_renderPaths = Mod::get()->getSettingValue<bool>("render-paths");
     g_onlyShowOnDeath = Mod::get()->getSettingValue<bool>("only-show-on-death");
+    g_onlyShowInPracticeMode = Mod::get()->getSettingValue<bool>("only-show-in-practice-mode");
+    g_onlyShowInStartPos = Mod::get()->getSettingValue<bool>("only-show-in-startpos");
     g_recordPaths = Mod::get()->getSettingValue<bool>("record-paths");
     g_trailThickness = std::clamp(
         Mod::get()->getSettingValue<float>("trail-thickness"),
@@ -1674,13 +2057,42 @@ $on_mod(Loaded) {
         g_renderPaths = enabled;
         syncPathNodeVisibility();
     });
+    listenForSettingChanges<bool>("render-current-trail", [](bool enabled) {
+        g_renderCurrentTrail = enabled;
+        refreshTrailAppearance();
+        log::info(
+            "[PatternSeeker] Current trail rendering {}.",
+            g_renderCurrentTrail ? "enabled" : "disabled"
+        );
+    });
     listenForSettingChanges<bool>("only-show-on-death", [](bool enabled) {
         g_onlyShowOnDeath = enabled;
         syncPathNodeVisibility();
     });
+    listenForSettingChanges<bool>("only-show-in-practice-mode", [](bool enabled) {
+        g_onlyShowInPracticeMode = enabled;
+        syncPathNodeVisibility();
+    });
+    listenForSettingChanges<bool>("only-show-in-startpos", [](bool enabled) {
+        g_onlyShowInStartPos = enabled;
+        syncPathNodeVisibility();
+    });
+    listenForSettingChanges<bool>("backup-paths", [](bool enabled) {
+        g_backupPaths = enabled;
+        if (g_backupPaths) {
+            // Write both the current primary and its backup right away so the
+            // option takes effect without waiting for another attempt to end.
+            savePathsToDisk();
+            log::info("[PatternSeeker] Path backups enabled; refreshed the backup copy.");
+        } else {
+            log::info(
+                "[PatternSeeker] Path backups disabled; existing backup files were left untouched."
+            );
+        }
+    });
     listenForSettingChanges<bool>("record-paths", [](bool enabled) {
         g_recordPaths = enabled;
-        resetCurrentRecordingForToggle();
+        resetPathCaptureForToggle();
         log::info("[PatternSeeker] Path recording {}.", g_recordPaths ? "enabled" : "disabled");
     });
     listenForSettingChanges<float>("trail-thickness", [](float value) {
@@ -1720,9 +2132,14 @@ $on_mod(Loaded) {
         refreshTrailAppearance();
     });
     log::info(
-        "[PatternSeeker] Loaded; rendering is {}, only-on-death is {}, thickness is {:.1f}, opacity is {:.0f}%, died tail is {} sample(s).",
+        "[PatternSeeker] Loaded; recorded paths are {}, current trail is {}, only-on-death is {}, "
+        "practice-only is {}, StartPos-only is {}, thickness is {:.1f}, opacity is {:.0f}%, "
+        "died tail is {} sample(s).",
         g_renderPaths ? "on" : "off",
+        g_renderCurrentTrail ? "on" : "off",
         g_onlyShowOnDeath ? "on" : "off",
+        g_onlyShowInPracticeMode ? "on" : "off",
+        g_onlyShowInStartPos ? "on" : "off",
         g_trailThickness,
         g_trailOpacity * 100.0f,
         g_diedTailSamples
